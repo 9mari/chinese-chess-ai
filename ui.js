@@ -20,6 +20,12 @@ export class TechnologyDraftView {
             const name = document.createElement('strong');
             name.textContent = technology.name;
             button.append(rarity, name);
+            if (technology.description) {
+                const description = document.createElement('span');
+                description.className = 'technology-description';
+                description.textContent = technology.description;
+                button.appendChild(description);
+            }
             button.addEventListener('click', () => this.onSelect(technology));
             this.choices.appendChild(button);
         }

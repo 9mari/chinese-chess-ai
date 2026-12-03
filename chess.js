@@ -86,6 +86,8 @@ export class ChineseChess {
         
         const pieceType = piece.toUpperCase();
         const isRed = this.isRed(piece);
+        const technology = this.getTechnology(x, y);
+        if (technology?.getMoves) return technology.getMoves(this, x, y, isRed);
         
         let moves = [];
         
