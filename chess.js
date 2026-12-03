@@ -5,12 +5,23 @@
  */
 export class ChineseChess {
     constructor() {
-        this.board = this.initBoard();
-        this.currentPlayer = 'red'; // 'red' or 'black'
-        this.selectedPiece = null;
-        this.gameOver = false;
-        this.winner = null;
-        this.moveHistory = []; // 添加移动历史记录
+        this.reset();
+    }
+
+    getTechnology(x, y) {
+        return this.pieceTechnologies[y]?.[x] ?? null;
+    }
+
+    canAssignTechnology(technology, x, y, owner) {
+        const piece = this.getPiece(x, y);
+        return Boolean(piece && piece.toUpperCase() === technology.pieceType &&
+            (this.isRed(piece) ? 'red' : 'black') === owner && !this.getTechnology(x, y));
+    }
+
+    assignTechnology(technology, x, y, owner) {
+        if (!this.canAssignTechnology(technology, x, y, owner)) return false;
+        this.pieceTechnologies[y][x] = technology;
+        return true;
     }
 
     /**
@@ -374,16 +385,21 @@ export class ChineseChess {
         const captured = this.getPiece(toX, toY);
         
         // 保存移动历史
-        this.moveHistory.push({
+        const move = {
             piece,
             captured,
+            capturedTechnology: this.getTechnology(toX, toY),
+            isRed: this.isRed(piece),
             from: {x: fromX, y: fromY},
             to: {x: toX, y: toY},
             currentPlayer: this.currentPlayer
-        });
+        };
+        this.moveHistory.push(move);
         
         this.board[toY][toX] = piece;
         this.board[fromY][fromX] = null;
+        this.pieceTechnologies[toY][toX] = this.pieceTechnologies[fromY][fromX];
+        this.pieceTechnologies[fromY][fromX] = null;
         
         // 切换玩家
         this.currentPlayer = this.currentPlayer === 'red' ? 'black' : 'red';
@@ -395,14 +411,14 @@ export class ChineseChess {
             this.winner = this.currentPlayer === 'red' ? 'black' : 'red';
         }
         
-        return {
-            piece,
-            captured,
-            from: {x: fromX, y: fromY},
-            to: {x: toX, y: toY},
-            isRed: this.isRed(piece),
-            currentPlayer: this.currentPlayer === 'red' ? 'black' : 'red' // 保存移动前的玩家
-        };
+        return move;
+    }
+
+    restorePieces({piece, captured, capturedTechnology, from, to}) {
+        this.board[from.y][from.x] = piece;
+        this.board[to.y][to.x] = captured || null;
+        this.pieceTechnologies[from.y][from.x] = this.pieceTechnologies[to.y][to.x];
+        this.pieceTechnologies[to.y][to.x] = capturedTechnology ?? null;
     }
 
     /**
@@ -423,9 +439,7 @@ export class ChineseChess {
         // 撤销第一步（最近的一步，通常是AI的）
         const lastMove = this.moveHistory.pop();
         if (lastMove) {
-            const {piece, captured, from, to} = lastMove;
-            this.board[from.y][from.x] = piece;
-            this.board[to.y][to.x] = captured || null;
+            this.restorePieces(lastMove);
             moves.push(lastMove);
             console.log('撤销第一步:', lastMove);
         }
@@ -433,9 +447,7 @@ export class ChineseChess {
         // 撤销第二步（玩家的一步）
         const secondLastMove = this.moveHistory.pop();
         if (secondLastMove) {
-            const {piece, captured, from, to} = secondLastMove;
-            this.board[from.y][from.x] = piece;
-            this.board[to.y][to.x] = captured || null;
+            this.restorePieces(secondLastMove);
             moves.push(secondLastMove);
             console.log('撤销第二步:', secondLastMove);
         }
@@ -458,11 +470,10 @@ export class ChineseChess {
     undoSingleMove(moveResult) {
         if (!moveResult) return;
         
-        const {piece, captured, from, to, currentPlayer} = moveResult;
+        const {from, to, currentPlayer} = moveResult;
         
         // 恢复棋盘状态
-        this.board[from.y][from.x] = piece;
-        this.board[to.y][to.x] = captured || null;
+        this.restorePieces(moveResult);
         
         // 恢复玩家
         this.currentPlayer = currentPlayer;
@@ -486,6 +497,7 @@ export class ChineseChess {
      */
     reset() {
         this.board = this.initBoard();
+        this.pieceTechnologies = this.board.map(row => row.map(() => null));
         this.currentPlayer = 'red';
         this.selectedPiece = null;
         this.gameOver = false;

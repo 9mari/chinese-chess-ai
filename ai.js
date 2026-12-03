@@ -131,9 +131,10 @@ export class ChessAI {
      * AI 思考并返回最佳移动
      * 主入口函数
      */
-    async getBestMove() {
+    async getBestMove(signal) {
         // 模拟思考时间
         await this.sleep(this.thinkingTime);
+        if (signal?.aborted) return null;
         
         // 重置统计
         this.nodesSearched = 0;

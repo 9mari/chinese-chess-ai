@@ -2,7 +2,8 @@
 
 import { ChineseChess } from './chess.js';
 import { ChessAI } from './ai.js';
-import { BoardRenderer, GameInfoDisplay, GameOverModal } from './ui.js';
+import { BoardRenderer, GameInfoDisplay, GameOverModal, TechnologyDraftView } from './ui.js';
+import { technologies, drawTechnologies, openingDraw } from './technologies.js';
 import { AudioManager } from './audio.js';
 
 /**
@@ -10,9 +11,8 @@ import { AudioManager } from './audio.js';
  */
 class GameController {
     constructor() {
-        this.chess = new ChineseChess();
-        this.ai = new ChessAI(this.chess);
         this.renderer = new BoardRenderer('chessboard');
+        this.draftView = new TechnologyDraftView(technology => this.selectTechnology(technology));
         this.infoDisplay = new GameInfoDisplay();
         this.gameOverModal = new GameOverModal();
         this.audioManager = new AudioManager();
@@ -32,6 +32,8 @@ class GameController {
         // 设置渲染器回调
         this.renderer.onPieceClick = (x, y, piece) => this.handlePieceClick(x, y, piece);
         this.renderer.onMoveClick = (x, y) => this.handleMoveClick(x, y);
+        this.renderer.isTechnologyTarget = (x, y) => this.draft?.selected &&
+            this.chess.canAssignTechnology(this.draft.selected, x, y, 'red');
         
         // 设置按钮事件
         document.getElementById('newGameBtn').addEventListener('click', () => this.newGame());
@@ -45,9 +47,16 @@ class GameController {
             this.newGame();
         });
         
-        // 初始渲染
+        this.startGame();
+    }
+
+    selectTechnology(technology) {
+        if (this.draft?.selected || !this.draft?.offer.includes(technology)) return;
+        this.draft.selected = technology;
+        this.draftView.hide();
+        this.infoDisplay.updateAIThinking('等待红方赋予科技。');
         this.updateDisplay();
-        this.startTimer();
+        this.renderer.container.querySelector('.technology-target')?.focus({ preventScroll: true });
     }
 
     /**
@@ -55,6 +64,16 @@ class GameController {
      */
     handlePieceClick(x, y, piece) {
         if (this.chess.gameOver || this.isAIThinking) return;
+        if (this.draft) {
+            const technology = this.draft.selected;
+            if (technology && this.chess.assignTechnology(technology, x, y, 'red')) {
+                this.draft = null;
+                this.infoDisplay.updateAIThinking(`已赋予「${technology.name}」，红方先行。`);
+                this.updateDisplay();
+                this.startTimer();
+            }
+            return;
+        }
         
         // 如果不是当前玩家的棋子，检查是否可以吃子
         if (!this.chess.isCurrentPlayerPiece(piece)) {
@@ -89,7 +108,7 @@ class GameController {
      * 处理移动点击
      */
     async handleMoveClick(toX, toY) {
-        if (!this.renderer.selectedPiece || this.chess.gameOver || this.isAIThinking) return;
+        if (this.draft || !this.renderer.selectedPiece || this.chess.gameOver || this.isAIThinking) return;
         
         const fromX = this.renderer.selectedPiece.x;
         const fromY = this.renderer.selectedPiece.y;
@@ -129,12 +148,14 @@ class GameController {
      * AI 移动
      */
     async aiMove() {
+        const ai = this.ai;
         this.isAIThinking = true;
         this.infoDisplay.updateAIThinking('AI正在思考最佳走法...');
         
         try {
             // 获取 AI 的最佳移动
-            const aiMove = await this.ai.getBestMove();
+            const aiMove = await ai.getBestMove(this.gameLifetime.signal);
+            if (ai !== this.ai) return;
             
             if (!aiMove) {
                 this.infoDisplay.updateAIThinking('AI 无法移动，游戏结束');
@@ -175,10 +196,11 @@ class GameController {
             }
             
         } catch (error) {
+            if (ai !== this.ai) return;
             console.error('AI 移动错误:', error);
             this.infoDisplay.updateAIThinking('AI思考出错，请重新开始游戏');
         } finally {
-            this.isAIThinking = false;
+            if (ai === this.ai) this.isAIThinking = false;
         }
     }
 
@@ -190,7 +212,12 @@ class GameController {
         this.infoDisplay.updateCurrentTurn(this.chess.currentPlayer);
         this.infoDisplay.updateMoveCount(this.chess.moveHistory.length);
         
-        if (this.chess.gameOver) {
+        document.getElementById('hintBtn').disabled = Boolean(this.draft);
+        if (this.draft) {
+            this.infoDisplay.updateGameStatus(this.draft.selected
+                ? `点击高亮棋子，赋予「${this.draft.selected.name}」`
+                : '选择开局科技');
+        } else if (this.chess.gameOver) {
             this.infoDisplay.updateGameStatus('游戏结束');
         } else {
             this.infoDisplay.updateGameStatus('进行中');
@@ -202,12 +229,19 @@ class GameController {
      */
     newGame() {
         this.audioManager.playNewGameSound();
-        
-        this.chess.reset();
+        this.startGame();
+    }
+
+    startGame() {
+        this.stopTimer();
+        this.gameLifetime?.abort();
+        this.gameLifetime = new AbortController();
+        this.chess = new ChineseChess();
+        this.ai = new ChessAI(this.chess);
         this.renderer.clearSelection();
         this.renderer.setLastMove(null);
         this.infoDisplay.clearMoveHistory();
-        this.infoDisplay.updateAIThinking('点击棋子开始走棋...');
+        this.infoDisplay.updateAIThinking('等待红方选择开局科技。');
         
         this.redTime = 900;
         this.blackTime = 900;
@@ -215,9 +249,9 @@ class GameController {
         this.infoDisplay.updateTimer('black', this.blackTime);
         
         this.isAIThinking = false;
-        
+        this.draft = { offer: drawTechnologies(technologies, openingDraw), selected: null };
+        this.draftView.show(this.draft.offer);
         this.updateDisplay();
-        this.startTimer();
     }
 
     /**
@@ -273,13 +307,15 @@ class GameController {
      * 显示提示
      */
     async showHint() {
-        if (this.chess.gameOver || this.chess.currentPlayer !== 'red' || this.isAIThinking) return;
+        if (this.draft || this.chess.gameOver || this.chess.currentPlayer !== 'red' || this.isAIThinking) return;
+        const ai = this.ai;
         
         this.infoDisplay.updateAIThinking('AI正在分析最佳走法...');
         
         try {
             // 获取AI建议
-            const hintMove = await this.ai.getBestMove();
+            const hintMove = await ai.getBestMove(this.gameLifetime.signal);
+            if (ai !== this.ai) return;
             
             if (hintMove && hintMove.from && hintMove.to) {
                 const thinking = this.ai.generateThinkingProcess(hintMove);
@@ -294,6 +330,7 @@ class GameController {
                 
                 // 3秒后清除高亮，但保持正常的游戏状态
                 setTimeout(() => {
+                    if (ai !== this.ai) return;
                     // 只有当前仍然是提示状态时才清除（避免用户已经选择了其他棋子）
                     if (this.renderer.selectedPiece && 
                         this.renderer.selectedPiece.x === hintMove.from.x && 
@@ -308,14 +345,17 @@ class GameController {
                 this.infoDisplay.updateAIThinking('无法生成提示，请重试');
                 // 2秒后恢复正常状态
                 setTimeout(() => {
+                    if (ai !== this.ai) return;
                     this.infoDisplay.updateAIThinking('点击棋子开始走棋...');
                 }, 2000);
             }
         } catch (error) {
+            if (ai !== this.ai) return;
             console.error('提示错误:', error);
             this.infoDisplay.updateAIThinking('提示功能暂时不可用');
             // 2秒后恢复正常状态
             setTimeout(() => {
+                if (ai !== this.ai) return;
                 this.infoDisplay.updateAIThinking('点击棋子开始走棋...');
             }, 2000);
         }

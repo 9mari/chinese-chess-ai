@@ -1,5 +1,36 @@
 // UI 渲染模块
 
+export class TechnologyDraftView {
+    constructor(onSelect) {
+        this.panel = document.getElementById('technologyDraft');
+        this.choices = document.getElementById('technologyChoices');
+        this.panel.addEventListener('cancel', event => event.preventDefault());
+        this.onSelect = onSelect;
+    }
+
+    show(offer) {
+        this.choices.replaceChildren();
+        for (const technology of offer) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.dataset.rarity = technology.rarity;
+            const rarity = document.createElement('span');
+            rarity.className = 'technology-rarity';
+            rarity.textContent = technology.rarity;
+            const name = document.createElement('strong');
+            name.textContent = technology.name;
+            button.append(rarity, name);
+            button.addEventListener('click', () => this.onSelect(technology));
+            this.choices.appendChild(button);
+        }
+        this.panel.showModal();
+    }
+
+    hide() {
+        this.panel.close();
+    }
+}
+
 /**
  * 棋盘渲染器
  */
@@ -202,7 +233,8 @@ export class BoardRenderer {
      * 渲染棋子
      */
     renderPiece(piece, x, y, chess) {
-        const pieceEl = document.createElement('div');
+        const pieceEl = document.createElement('button');
+        pieceEl.type = 'button';
         pieceEl.classList.add('chess-piece');
         
         const isRed = piece === piece.toUpperCase();
@@ -220,6 +252,13 @@ export class BoardRenderer {
         };
         
         pieceEl.textContent = pieceNames[piece] || piece;
+        const technology = chess.getTechnology(x, y);
+        if (technology) {
+            pieceEl.dataset.rarity = technology.rarity;
+            pieceEl.title = `${technology.rarity} · ${technology.name}`;
+        }
+        pieceEl.setAttribute('aria-label', [pieceEl.textContent, `第${x + 1}列第${y + 1}行`, pieceEl.title].filter(Boolean).join('，'));
+        if (this.isTechnologyTarget?.(x, y)) pieceEl.classList.add('technology-target');
         
         // 设置棋子大小和字体大小
         const pieceSize = Math.max(30, this.cellSize * 0.85);
